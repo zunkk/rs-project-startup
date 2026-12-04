@@ -50,11 +50,8 @@ where
     };
 
     let header = Header::new(Algorithm::HS256);
-    let token = encode(
-        &header,
-        &claims,
-        &EncodingKey::from_secret(hmac_key.as_ref()),
-    )?;
+    let key = EncodingKey::from_secret(hmac_key.as_ref())?;
+    let token = encode(&header, &claims, &key)?;
 
     Ok((token, exp_time.timestamp()))
 }
@@ -64,10 +61,42 @@ where
     T: Clone + Serialize + DeserializeOwned,
 {
     let validation = Validation::new(Algorithm::HS256);
-    let token_data = decode::<Claims<T>>(
-        token,
-        &DecodingKey::from_secret(hmac_key.as_ref()),
-        &validation,
-    )?;
+    let key = DecodingKey::from_secret(hmac_key.as_ref())?;
+    let token_data = decode::<Claims<T>>(token, &key, &validation)?;
     Ok((token_data.claims.sub.clone(), token_data.claims.data))
+}
+
+#[cfg(test)]
+mod tests {
+    use jsonwebtoken::errors::{Error, ErrorKind};
+
+    use super::*;
+
+    const SECRET: [u8; 32] = [42; 32];
+
+    #[test]
+    fn hmac_jwt_round_trips() {
+        let (token, _) = generate_with_hmac_key(SECRET, Duration::minutes(5), "user", 42).unwrap();
+
+        let (id, data) = parse_with_hmac_key::<i32>(SECRET, &token).unwrap();
+
+        assert_eq!(id, "user");
+        assert_eq!(data, 42);
+    }
+
+    #[test]
+    fn empty_hmac_key_returns_invalid_key_format() {
+        let (token, _) = generate_with_hmac_key(SECRET, Duration::minutes(5), "user", 42).unwrap();
+
+        let signing_error =
+            generate_with_hmac_key(b"", Duration::minutes(5), "user", 42).unwrap_err();
+        let verification_error = parse_with_hmac_key::<i32>(b"", &token).unwrap_err();
+
+        for error in [signing_error, verification_error] {
+            assert!(matches!(
+                error.downcast_ref::<Error>().map(Error::kind),
+                Some(ErrorKind::InvalidKeyFormat)
+            ));
+        }
+    }
 }

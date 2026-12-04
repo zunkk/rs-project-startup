@@ -1,26 +1,17 @@
-use std::env;
-use std::error::Error;
+use std::{error::Error, path::Path};
 
-use vergen_gitcl::{Build, Cargo, Emitter, Gitcl, Rustc, Sysinfo};
+use vergen_gitcl::{Emitter, Gitcl};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let build = Build::all_build();
-    let cargo = Cargo::all_cargo();
-    let gitcl = Gitcl::all_git();
-    let rustc = Rustc::all_rustc();
-    let si = Sysinfo::all_sysinfo();
+    // A packed branch can gain a new loose ref without updating HEAD.
+    if Path::new(".git/packed-refs").is_file() {
+        println!("cargo::rerun-if-changed=.git/packed-refs");
+        if Path::new(".git/refs/heads").is_dir() {
+            println!("cargo::rerun-if-changed=.git/refs/heads");
+        }
+    }
 
-    Emitter::default()
-        .add_instructions(&build)?
-        .add_instructions(&cargo)?
-        .add_instructions(&gitcl)?
-        .add_instructions(&rustc)?
-        .add_instructions(&si)?
-        .emit()?;
-
-    let v = env::var("APP_VERSION").unwrap_or("".into());
-    println!("cargo:rustc-env=APP_VERSION={}", v);
-    println!("cargo:rerun-if-env-changed=APP_VERSION");
-
+    let git = Gitcl::builder().branch(true).sha(false).build();
+    Emitter::default().add_instructions(&git)?.emit()?;
     Ok(())
 }

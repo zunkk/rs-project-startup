@@ -44,10 +44,12 @@
 
 ### 1. 环境要求
 
-- Rust toolchain：日常 `build/test` 用 stable 即可，`fmt/clippy/fix` 依赖 `nightly`
-- PostgreSQL：当前实现运行主进程时需要可用数据库
-- `openapi-generator`：仅在需要重新生成 Rust client 时安装
-- `cross`：仅在需要构建 `linux-amd64` 包时安装
+构建工具默认使用最新稳定版。
+
+- **本机构建**使用 Rust 和 `just`。运行 `just build` 或 `just release` 后，当前平台的可执行文件位于仓库根目录。
+- **Linux 交叉编译**还需 Zig、`cargo-zigbuild` 和对应架构的 Rust musl target。[工具准备步骤](build-support/README.md#安装工具)
+- **运行服务**需要可用的 PostgreSQL。
+- **格式化与代码生成**按需安装工具。`just fmt` 使用 nightly，重新生成 Rust client 时使用 `openapi-generator`。
 
 ### 2. 运行时目录约定
 
@@ -225,14 +227,26 @@ just release
 本仓库已经带了 shell 部署脚本：
 
 - `just package`：生成本地发布包
-- `just package-linux-amd64`：生成 Linux AMD64 发布包
+- `just release-linux-amd64` / `just release-linux-arm64`：分别构建静态 musl 二进制
+- `just package-linux-amd64` / `just package-linux-arm64`：生成对应架构的 Linux 发布包
 - `deploy/start.sh`
 - `deploy/stop.sh`
 - `deploy/restart.sh`
 - `deploy/status.sh`
 - `deploy/update_binary.sh <new_binary>`
 
-部署包内部通过 `deploy/bin_proxy` 调用 `deploy/tools/bin/app`，并把 `deploy/` 根目录当作运行目录。
+部署包以 `deploy/` 的内容为根目录。解压后，`bin_proxy` 调用 `tools/bin/app`，解压目录即服务的运行目录。
+
+Linux 发布使用仓库的 `Cargo.lock`，通过 `cargo zigbuild` 在本机为 `x86_64-unknown-linux-musl` 或 `aarch64-unknown-linux-musl` 编译。两个架构的可执行文件分别位于仓库根目录的 `rs-project-startup-linux-amd64` 和 `rs-project-startup-linux-arm64`。打包命令先构建对应架构，再将二进制和部署脚本写入根目录的 `.tar.gz` 文件。
+
+在同一次发布中，给两个目标传入相同的版本和 UTC 构建时间。
+
+```bash
+export app_version=1.2.3
+export APP_BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+just package-linux-amd64
+just package-linux-arm64
+```
 
 ## 给维护者
 
@@ -325,15 +339,9 @@ cargo +nightly fix --allow-staged --allow-no-vcs --workspace
 
 ### 6. 版本与构建信息
 
-`build.rs` 会把这些信息注入到二进制：
+`--version` 输出应用版本、Git 分支、完整提交 SHA 和构建时间。`-V` 只输出应用名和版本。`build.rs` 使用 `vergen-gitcl` 写入 Git 信息。构建入口默认生成 UTC 构建时间，主程序显示时转换为运行机器的本地时间。
 
-- app version
-- git branch
-- git commit
-- build time
-- rustc / cargo / sysinfo
-
-应用不带子命令直接运行时，会输出当前版本信息；日志启动时也会打印这些元数据。
+`just` 从 `app_version` 读取版本，默认 `dev`。直接执行 `cargo build` 时，未设置 `APP_VERSION` 则使用 Cargo 包版本。缺失的构建时间或 Git 信息显示为 `unknown`。
 
 ### 7. 新项目初始化方式
 
@@ -349,7 +357,8 @@ just --set app-name your-app \
 
 - 替换 `Cargo.toml` 中的包名和描述
 - 删除模板仓库特有的作者、主页、仓库等元数据
-- 把本地 `sidecar` 依赖切换为 Git 依赖
+- 把本地 `sidecar` 依赖切换到固定 Git 提交，并刷新 `Cargo.lock`
+- 把 `justfile` 的默认应用名更新为新项目名
 - 更新 `src/bin/export_openapi.rs` 里的 crate 名称
 
 执行后建议再人工检查一次：
