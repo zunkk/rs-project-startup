@@ -82,12 +82,13 @@ impl<C: IConfig> Repo<C> {
             }
         };
 
-        let default_cfg = Config::try_from(&C::default())?;
+        // TOML preserves empty arrays and tables in the default configuration source.
+        let defaults = toml::to_string(&C::default())?;
         let env_prefix = self.app_name.to_lowercase().replace("-", "_");
         let config_stem = self.config_stem();
         let config_stem = config_stem.to_string_lossy().into_owned();
         self.cfg = Config::builder()
-            .add_source(default_cfg)
+            .add_source(File::from_str(&defaults, FileFormat::Toml))
             .add_source(
                 File::with_name(&config_stem)
                     .format(FileFormat::Toml)
@@ -120,6 +121,8 @@ impl<C: IConfig> Repo<C> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use async_trait::async_trait;
     use serde::{Deserialize, Serialize};
     use serial_test::serial;
@@ -136,11 +139,17 @@ mod tests {
     #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
     struct DefaultOnlyConfig {
         value: u32,
+        endpoints: Vec<String>,
+        headers: BTreeMap<String, String>,
     }
 
     impl Default for DefaultOnlyConfig {
         fn default() -> Self {
-            Self { value: 11 }
+            Self {
+                value: 11,
+                endpoints: Vec::new(),
+                headers: BTreeMap::new(),
+            }
         }
     }
 
@@ -238,6 +247,8 @@ mod tests {
         let repo = Repo::<DefaultOnlyConfig>::new(tmp.path(), "default-app").await?;
 
         assert_eq!(repo.cfg.value, 11);
+        assert!(repo.cfg.endpoints.is_empty());
+        assert!(repo.cfg.headers.is_empty());
 
         Ok(())
     }
